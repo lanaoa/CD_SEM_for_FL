@@ -5,17 +5,23 @@ import numpy as np
 import math
 
 class ImageCanvas(QGraphicsView):
+    """
+    Enhanced QGraphicsView for SEM image interaction.
+    Features include pan/zoom, polygonal ROI selection, manual edge seeding, 
+    angular calibration, and scale-bar measurement.
+    """
     mouse_moved = pyqtSignal(int, int)
     roi_finished = pyqtSignal(list)
     rotation_finished = pyqtSignal(float)
     guide_points_changed = pyqtSignal(list) 
-    scale_measured = pyqtSignal(float) # [NEW] Signal for scale calibration
+    scale_measured = pyqtSignal(float)
 
+    # Interaction Modes
     MODE_VIEW = 0
     MODE_ROTATE = 1
     MODE_ROI = 2
     MODE_DEFINE_EDGES = 3
-    MODE_CALIBRATE = 4 # [NEW] Calibration mode
+    MODE_CALIBRATE = 4
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,10 +33,12 @@ class ImageCanvas(QGraphicsView):
         
         self.mode = self.MODE_VIEW
         
+        # Transient storage for interaction states
         self.temp_points = []
         self.temp_line = None
         self.temp_polygon = None
         
+        # Metrology-specific overlays
         self.manual_guides = []     
         self.manual_guide_x = []    
         self.result_lines = []
@@ -46,6 +54,7 @@ class ImageCanvas(QGraphicsView):
         self._last_mouse_pos = QPointF()
 
     def reset_canvas(self):
+        """Clears all graphics items and resets the canvas state."""
         self.scene.clear()
         self.pixmap_item = QGraphicsPixmapItem()
         self.scene.addItem(self.pixmap_item)
@@ -59,16 +68,27 @@ class ImageCanvas(QGraphicsView):
         self.setCursor(Qt.ArrowCursor)
 
     def update_image(self, cv_img):
-        if cv_img is None: return
+        """
+        Updates the displayed image.
+        
+        Args:
+            cv_img (numpy.ndarray): OpenCV image array (BGR or Grayscale).
+        """
+        if cv_img is None: 
+            return
+            
         height, width, channel = cv_img.shape
         bytes_per_line = 3 * width
+        # Convert BGR to RGB for Qt display
         q_img = QImage(cv_img.data, width, height, bytes_per_line, QImage.Format_RGB888).rgbSwapped()
         pixmap = QPixmap.fromImage(q_img)
         self.pixmap_item.setPixmap(pixmap)
         self.scene.setSceneRect(0, 0, width, height)
+        # Ensure image is initially fully visible
         self.fitInView(self.scene.sceneRect(), Qt.KeepAspectRatio)
 
     def set_mode(self, mode):
+        """Configures the interaction mode and updates the mouse cursor."""
         self.mode = mode
         self.temp_points = []
         self._clear_temp_items()
@@ -83,6 +103,7 @@ class ImageCanvas(QGraphicsView):
             self.setCursor(Qt.ArrowCursor)
 
     def clear_manual_guides(self):
+        """Removes all manual edge seeds from the scene."""
         for item in self.manual_guides:
             self.scene.removeItem(item)
         self.manual_guides = []
@@ -90,6 +111,7 @@ class ImageCanvas(QGraphicsView):
         self.guide_points_changed.emit([])
 
     def _clear_temp_items(self):
+        """Cleans up transient visual items (lines/polygons used during drawing)."""
         if self.temp_line:
             self.scene.removeItem(self.temp_line)
             self.temp_line = None
@@ -98,20 +120,30 @@ class ImageCanvas(QGraphicsView):
             self.temp_polygon = None
 
     def draw_result_lines(self, edges_pos, edges_neg):
-        for line in self.result_lines: self.scene.removeItem(line)
+        """
+        Draws metrology results (detected edges) as colorful line overlays.
+
+        Args:
+            edges_pos (numpy.ndarray): 2D array of coordinates for positive edges.
+            edges_neg (numpy.ndarray): 2D array of coordinates for negative edges.
+        """
+        for line in self.result_lines: 
+            self.scene.removeItem(line)
         self.result_lines = []
         
         pen_red = QPen(Qt.red, 1)
         pen_blue = QPen(Qt.blue, 1)
         
         def draw_lines(edges, pen):
-            if edges is None: return
+            if edges is None: 
+                return
             for i in range(edges.shape[1]):
                 col_data = edges[:, i]
                 valid_mask = ~np.isnan(col_data)
                 valid_y = np.where(valid_mask)[0]
                 valid_x = col_data[valid_mask]
                 if len(valid_x) > 1:
+                    # Draw in steps to reduce item count for large images
                     step = 5
                     for k in range(0, len(valid_x)-step, step):
                         x1, y1 = valid_x[k], valid_y[k]
@@ -125,12 +157,13 @@ class ImageCanvas(QGraphicsView):
             draw_lines(edges_pos, pen_red)
             draw_lines(edges_neg, pen_blue)
 
-    # --- Events ---
+    # --- Mouse Events ---
 
     def mousePressEvent(self, event):
         scene_pos = self.mapToScene(event.pos())
         x, y = scene_pos.x(), scene_pos.y()
 
+        # Handle manual edge seeding
         if self.mode == self.MODE_DEFINE_EDGES:
             if event.button() == Qt.LeftButton:
                 h = self.scene.height()
@@ -145,7 +178,7 @@ class ImageCanvas(QGraphicsView):
                 self.clear_manual_guides()
                 return
 
-        # [NEW] Handle scale calibration start
+        # Start calibration or rotation line
         if self.mode == self.MODE_CALIBRATE:
             if event.button() == Qt.LeftButton:
                 self.temp_points = [(x, y)]
@@ -159,6 +192,7 @@ class ImageCanvas(QGraphicsView):
                 self.temp_points = [(x, y)] 
                 return
 
+        # Start/Update ROI polygon
         if self.mode == self.MODE_ROI:
             if event.button() == Qt.LeftButton:
                 self.temp_points.append((x, y))
@@ -170,6 +204,7 @@ class ImageCanvas(QGraphicsView):
                     self.set_mode(self.MODE_VIEW) 
                 return
 
+        # Handle viewport panning
         if event.button() == Qt.RightButton and self.mode not in [self.MODE_ROTATE, self.MODE_CALIBRATE]:
             self._is_panning = True
             self._last_mouse_pos = event.pos()
@@ -181,7 +216,7 @@ class ImageCanvas(QGraphicsView):
         scene_pos = self.mapToScene(event.pos())
         self.mouse_moved.emit(int(scene_pos.x()), int(scene_pos.y()))
         
-        # [MODIFIED] Shared drawing logic for rotation and calibration
+        # Update transient visual elements during drag interactions
         if (self.mode == self.MODE_ROTATE or self.mode == self.MODE_CALIBRATE) and len(self.temp_points) == 1:
             start_pt = self.temp_points[0]
             end_pt = (scene_pos.x(), scene_pos.y())
@@ -211,7 +246,7 @@ class ImageCanvas(QGraphicsView):
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        # [NEW] Handle scale calibration end
+        # Finalize scale measurement
         if self.mode == self.MODE_CALIBRATE and len(self.temp_points) == 1:
             scene_pos = self.mapToScene(event.pos())
             end_pt = (scene_pos.x(), scene_pos.y())
@@ -225,6 +260,7 @@ class ImageCanvas(QGraphicsView):
                 distance = math.hypot(dx, dy)
                 self.scale_measured.emit(distance)
 
+        # Finalize angular rotation
         if self.mode == self.MODE_ROTATE and len(self.temp_points) == 1:
             scene_pos = self.mapToScene(event.pos())
             end_pt = (scene_pos.x(), scene_pos.y())
@@ -235,17 +271,22 @@ class ImageCanvas(QGraphicsView):
             dy = end_pt[1] - start_pt[1]
             angle_deg = math.degrees(math.atan2(dy, dx))
             rotate_angle = 0.0
-            if event.button() == Qt.LeftButton: rotate_angle = angle_deg
-            elif event.button() == Qt.RightButton: rotate_angle = angle_deg - 90
+            if event.button() == Qt.LeftButton: 
+                rotate_angle = angle_deg
+            elif event.button() == Qt.RightButton: 
+                rotate_angle = angle_deg - 90
             self.rotation_finished.emit(rotate_angle)
 
         if event.button() == Qt.RightButton:
             self._is_panning = False
-            if self.mode == self.MODE_VIEW: self.setCursor(Qt.ArrowCursor)
+            if self.mode == self.MODE_VIEW: 
+                self.setCursor(Qt.ArrowCursor)
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
-        if self.pixmap_item.pixmap().isNull(): return
+        """Standard wheel-based zooming around the mouse cursor."""
+        if self.pixmap_item.pixmap().isNull(): 
+            return
         zoom_in = 1.25
         zoom_out = 1 / zoom_in
         old_pos = self.mapToScene(event.pos())
@@ -256,10 +297,12 @@ class ImageCanvas(QGraphicsView):
         self.translate(delta.x(), delta.y())
 
     def _update_roi_visual(self):
+        """Updates the polygonal ROI display while drawing."""
         if not self.temp_polygon:
             self.temp_polygon = QGraphicsPolygonItem()
             self.temp_polygon.setPen(QPen(Qt.red, 2))
             self.scene.addItem(self.temp_polygon)
         poly = QPolygonF()
-        for p in self.temp_points: poly.append(QPointF(p[0], p[1]))
+        for p in self.temp_points: 
+            poly.append(QPointF(p[0], p[1]))
         self.temp_polygon.setPolygon(poly)

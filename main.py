@@ -3,17 +3,18 @@ from PyQt5.QtWidgets import QApplication
 from gui.main_window import MainWindow
 
 def main():
-    # 1. 创建应用
+    """Entry point for the SEM Metrology application."""
+    # Initialize the Qt application
     app = QApplication(sys.argv)
     
-    # 2. 设置全局样式 (可选，简单的暗色主题)
+    # Set global application style (Fusion provides a clean cross-platform look)
     app.setStyle('Fusion')
     
-    # 3. 创建并显示主窗口   
+    # Initialize and display the main application window
     window = MainWindow()
     window.show()
     
-    # 4. 进入事件循环
+    # Execute the application event loop
     sys.exit(app.exec_())
 
 if __name__ == "__main__":

@@ -16,11 +16,17 @@ from core.roughness import RoughnessAnalyzer
 from utils.exporter import Exporter 
 
 class MainWindow(QMainWindow):
+    """
+    Main Application Window for SEM Metrology (CD & LER Analysis).
+    Orchestrates the workflow from image loading and preprocessing to 
+    measurement and data export.
+    """
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("SMILE-Python: CD & LER Metrology")
+        self.setWindowTitle("SEM Metrology Suite: CD & LER Analysis")
         self.resize(1200, 900)
         
+        # State variables for image data and analysis
         self.raw_image = None
         self.display_image = None
         self.current_roi = None    
@@ -32,15 +38,18 @@ class MainWindow(QMainWindow):
         self.manual_guide_x = [] 
         
         self.init_ui()
-        self.control_panel.log("Welcome. Step 1: Load Image.")
+        self.control_panel.log("System initialized. Please load an SEM image.")
         
     def init_ui(self):
+        """Initializes menus, toolbars, and layout splitters."""
         menubar = self.menuBar()
         file_menu = menubar.addMenu('File')
+        
         load_action = QAction('Load Image', self)
         load_action.setShortcut('Ctrl+O')
         load_action.triggered.connect(self.load_image)
         file_menu.addAction(load_action)
+        
         export_action = QAction('Export Data', self)
         export_action.setShortcut('Ctrl+S')
         export_action.triggered.connect(self.export_results)
@@ -49,17 +58,19 @@ class MainWindow(QMainWindow):
         toolbar = QToolBar("Main Toolbar")
         self.addToolBar(toolbar)
         
-        # --- [NEW] Set Scale Button ---
+        # Scale Calibration Action
         self.scale_action = QAction("📏 Set Scale", self)
         self.scale_action.triggered.connect(self.start_scale_mode)
         self.scale_action.setEnabled(False)
         toolbar.addAction(self.scale_action)
 
+        # Pre-rotation Action
         self.rotate_action = QAction("1. Pre-Rotate", self)
         self.rotate_action.triggered.connect(self.start_rotate_mode)
         self.rotate_action.setEnabled(False)
         toolbar.addAction(self.rotate_action)
         
+        # ROI Selection Action
         self.roi_action = QAction("2. Draw ROI", self)
         self.roi_action.triggered.connect(self.start_roi_selection)
         self.roi_action.setEnabled(False)
@@ -71,13 +82,15 @@ class MainWindow(QMainWindow):
         main_splitter = QSplitter(Qt.Horizontal)
         self.setCentralWidget(main_splitter)
         
+        # Setup Image Viewport
         self.image_canvas = ImageCanvas()
         self.image_canvas.roi_finished.connect(self.on_roi_finished) 
         self.image_canvas.rotation_finished.connect(self.on_manual_rotate_finished)
         self.image_canvas.guide_points_changed.connect(self.on_guide_points_changed)
-        self.image_canvas.scale_measured.connect(self.on_scale_measured) # Connect Scale event
+        self.image_canvas.scale_measured.connect(self.on_scale_measured)
         main_splitter.addWidget(self.image_canvas)
         
+        # Setup Sidebar (Control Panel + Visualization Tabs)
         right_container = QSplitter(Qt.Vertical)
         self.control_panel = ControlPanel()
         self.control_panel.param_changed.connect(self.run_measurement)
@@ -97,11 +110,11 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.hist_canvas, "📈 Distribution")
         
         right_container.addWidget(self.tabs)
-        
         main_splitter.addWidget(right_container)
         main_splitter.setStretchFactor(0, 2)
 
     def full_reset(self):
+        """Resets the application state and clears all UI elements."""
         self.raw_image = None
         self.display_image = None
         self.current_roi = None
@@ -115,14 +128,16 @@ class MainWindow(QMainWindow):
         self.hist_canvas.clear_plot()
         self.roi_action.setEnabled(False)
         self.rotate_action.setEnabled(False)
-        self.scale_action.setEnabled(False) # Reset scale button
+        self.scale_action.setEnabled(False)
         if self.control_panel.btn_assist.isChecked():
             self.control_panel.btn_assist.setChecked(False)
         self.control_panel.log("-" * 20)
         self.control_panel.log("System Reset.")
 
     def reset_roi_only(self):
-        if self.display_image is None: return
+        """Clears the current ROI and results while keeping the loaded image."""
+        if self.display_image is None: 
+            return
         self.current_roi = None
         self.roi_coords = None
         self.current_data_packet = None
@@ -134,9 +149,10 @@ class MainWindow(QMainWindow):
         self.image_canvas.update_image(self.display_image)
         self.start_roi_selection()
         self.control_panel.log("-" * 20)
-        self.control_panel.log("ROI Reset.")
+        self.control_panel.log("ROI selection cleared.")
 
     def load_image(self):
+        """Triggers the image selection dialog and initializes loading."""
         file_path, _ = QFileDialog.getOpenFileName(self, "Open Image", "", "Images (*.png *.jpg *.tif *.bmp)")
         if file_path:
             self.full_reset()
@@ -148,87 +164,101 @@ class MainWindow(QMainWindow):
                 self.image_canvas.update_image(self.display_image)
                 self.roi_action.setEnabled(True)
                 self.rotate_action.setEnabled(True)
-                self.scale_action.setEnabled(True) # Enable Scale Button
+                self.scale_action.setEnabled(True)
                 
                 self.control_panel.log(f"Loaded: {file_path}")
                 self.image_canvas.set_mode(ImageCanvas.MODE_VIEW)
-                self.control_panel.log("Ready. Use 'Set Scale', 'Pre-Rotate' or 'Draw ROI'.")
+                self.control_panel.log("Ready. Set scale or define ROI.")
             else:
-                self.control_panel.log("Error loading image.")
+                self.control_panel.log("Error: Image loading failed.")
 
-    # --- [NEW] Scale Calibration Logic ---
     def start_scale_mode(self):
-        if self.display_image is None: return
+        """Enables scale bar calibration mode."""
+        if self.display_image is None: 
+            return
         self.image_canvas.set_mode(ImageCanvas.MODE_CALIBRATE)
-        self.control_panel.log("--- Set Scale Mode ---")
-        self.control_panel.log("Draw a line along the scalebar.")
+        self.control_panel.log("--- Scale Calibration ---")
+        self.control_panel.log("Click and drag along the known scale bar.")
 
     def on_scale_measured(self, px_length):
+        """Handles pixel measurement and prompts for physical length."""
         if px_length < 5:
-            self.control_panel.log("Line too short. Cancelled.")
+            self.control_panel.log("Calibration line too short. Aborted.")
             self.image_canvas.set_mode(ImageCanvas.MODE_VIEW)
             return
 
         nm_length, ok = QInputDialog.getDouble(
             self, 
-            "Set Scale", 
-            f"Measured length: {px_length:.2f} pixels.\nEnter the physical length (nm):",
+            "Calibration", 
+            f"Measured length: {px_length:.2f} px.\nEnter physical length (nm):",
             100.0, 0.001, 100000.0, 2
         )
 
         if ok and nm_length > 0:
             pixel_size = nm_length / px_length
             self.control_panel.spin_pixel.setValue(pixel_size) 
-            self.control_panel.log(f"Scale Set: {pixel_size:.4f} nm/pixel")
+            self.control_panel.log(f"Scale Set: {pixel_size:.4f} nm/px")
         else:
-            self.control_panel.log("Scale setting cancelled.")
+            self.control_panel.log("Scale calibration cancelled.")
 
         self.image_canvas.set_mode(ImageCanvas.MODE_VIEW)
 
     def start_rotate_mode(self):
-        if self.raw_image is None: return
+        """Enables manual image alignment/rotation mode."""
+        if self.raw_image is None: 
+            return
         self.image_canvas.set_mode(ImageCanvas.MODE_ROTATE)
         self.control_panel.log("--- Pre-Rotation Mode ---")
-        self.control_panel.log("LEFT Drag: Horizontal | RIGHT Drag: Vertical")
+        self.control_panel.log("Drag LEFT for Horizontal adjustment | RIGHT for Vertical.")
 
     def on_manual_rotate_finished(self, angle_step):
+        """Updates the image display after a rotation step."""
         self.current_angle += angle_step
-        self.control_panel.log(f"Rotated by {angle_step:.2f} deg. Total: {self.current_angle:.2f}")
+        self.control_panel.log(f"Rotated by {angle_step:.2f}°. Total: {self.current_angle:.2f}°")
         self.display_image = PreProcessor.rotate_image(self.raw_image, self.current_angle)
         self.image_canvas.update_image(self.display_image)
 
     def start_roi_selection(self):
-        if self.display_image is None: return
+        """Enables polygonal ROI selection mode."""
+        if self.display_image is None: 
+            return
         self.image_canvas.set_mode(ImageCanvas.MODE_ROI)
         self.control_panel.log("--- ROI Selection Mode ---")
-        self.control_panel.log("Click points -> Right Click to Finish")
+        self.control_panel.log("Left Click to add points -> Right Click to close polygon.")
 
     def on_roi_finished(self, points):
+        """Processes the selected ROI for measurement."""
         self.control_panel.log("Processing ROI...")
         roi_gray, _ = PreProcessor.extract_roi(self.display_image, points)
-        if roi_gray is None: return
+        if roi_gray is None: 
+            return
+        # Automatic structure alignment using Radon Transform
         roi_enhanced = PreProcessor.enhance_contrast(roi_gray)
         self.current_roi, fine_angle = PreProcessor.auto_correct_radon(roi_enhanced)
-        self.control_panel.log(f"Radon Fine Tune: {fine_angle:.2f} deg")
+        self.control_panel.log(f"Auto-alignment adjustment: {fine_angle:.2f}°")
         self.manual_guide_x = []
         self.image_canvas.clear_manual_guides()
         self.run_measurement()
 
     def toggle_assist_mode(self):
+        """Toggles manual edge seeding mode."""
         if self.control_panel.btn_assist.isChecked():
             self.image_canvas.set_mode(ImageCanvas.MODE_DEFINE_EDGES)
-            self.control_panel.log("Mode: Manual Assist")
-            self.control_panel.log("Click on specific edges (1 click = 1 edge). Right Click Clear.")
+            self.control_panel.log("Mode: Manual Edge Seeding")
+            self.control_panel.log("Click to define target edge locations. Right click to clear.")
         else:
             self.image_canvas.set_mode(ImageCanvas.MODE_VIEW)
-            self.control_panel.log("Mode: View")
+            self.control_panel.log("Mode: Standard View")
 
     def on_guide_points_changed(self, points):
+        """Triggers measurement when manual seeds are updated."""
         self.manual_guide_x = points
         self.run_measurement()
 
     def run_measurement(self):
-        if self.current_roi is None: return
+        """Main metrology execution loop."""
+        if self.current_roi is None: 
+            return
         
         try:
             target_lines = self.control_panel.spin_lines.value()
@@ -236,6 +266,7 @@ class MainWindow(QMainWindow):
             pixel_size = self.control_panel.spin_pixel.value()
             is_ler_mode = self.control_panel.rb_ler.isChecked()
             
+            # Step 1: Detect primary edges and calculate intensity profiles
             profile, guide_pos, guide_neg = EdgeDetector.measure(
                 self.current_roi, 
                 target_lines=target_lines, 
@@ -244,13 +275,14 @@ class MainWindow(QMainWindow):
             )
             
             if len(guide_pos) == 0 and len(guide_neg) == 0:
-                self.control_panel.log("No edges found.")
+                self.control_panel.log("Warning: No edges detected in current ROI.")
                 return
 
             map_pos, map_neg = None, None
             
+            # Step 2: Perform detailed LER/LWR analysis if requested
             if is_ler_mode:
-                self.control_panel.log("Analyzing Roughness (Per-Row)...")
+                self.control_panel.log("Analyzing Edge Roughness (LER/PSD)...")
                 map_pos, map_neg = EdgeDetector.measure_roughness(
                     self.current_roi, guide_pos, guide_neg, 
                     absolute_threshold=None, 
@@ -266,13 +298,15 @@ class MainWindow(QMainWindow):
                 fit_curve, noise_floor, ler_unbiased = None, 0, 0
                 if avg_psd is not None:
                     params, fit_curve, ler_unbiased = RoughnessAnalyzer.fit_palasantzas(avg_freqs, avg_psd)
-                    if params: noise_floor = params['noise']
+                    if params: 
+                        noise_floor = params['noise']
                 
                 valid_lers = [r['ler'] for r in all_results if r]
                 avg_biased_ler = np.mean(valid_lers) if valid_lers else 0
                 
+                # Update Visualization
                 self.plot_canvas.plot_psd(results_pos, results_neg, avg_freqs, avg_psd, fit_curve, noise_floor)
-                self.control_panel.log(f"LER (3s): {avg_biased_ler:.2f} nm | Unbiased: {ler_unbiased:.2f}")
+                self.control_panel.log(f"Biased LER (3σ): {avg_biased_ler:.2f} nm | Unbiased LER: {ler_unbiased:.2f} nm")
                 
                 self.current_data_packet = {
                     "summary": {
@@ -286,13 +320,15 @@ class MainWindow(QMainWindow):
             else:
                 self.plot_canvas.clear_plot()
                 self.hist_canvas.clear_plot()
-                self.control_panel.log("Skipping LER (CD Only mode)")
+                self.control_panel.log("CD analysis complete (LER analysis skipped).")
                 self.current_data_packet = {"summary": {"Filename": self.current_filename}, "psd_data": None}
 
+            # Step 3: CD Calculation
             cds = []
             for i in range(min(len(guide_pos), len(guide_neg))):
                  cd_val = guide_neg[i] - guide_pos[i]
-                 if cd_val > 0: cds.append(cd_val)
+                 if cd_val > 0: 
+                     cds.append(cd_val)
 
             avg_cd_px = np.mean(cds) if cds else 0
             avg_cd_nm = avg_cd_px * pixel_size
@@ -302,6 +338,7 @@ class MainWindow(QMainWindow):
                 if self.current_data_packet:
                     self.current_data_packet["summary"]["Mean CD"] = f"{avg_cd_nm:.4f}"
 
+            # Step 4: Statistical Distribution Rendering
             if is_ler_mode and map_pos is not None:
                 dist_data = []
                 dist_type = "CD"
@@ -330,15 +367,18 @@ class MainWindow(QMainWindow):
                             
                 self.hist_canvas.plot_distribution(dist_data, dist_type)
 
+            # Step 5: Overlay Visualization
             display_img = cv2.cvtColor(self.current_roi, cv2.COLOR_GRAY2BGR)
             h, w = display_img.shape[:2]
             
+            # Draw intensity profile
             norm_prof = profile / (np.max(profile)+1e-5) * (h - 10)
             prof_pts = []
             for i, v in enumerate(norm_prof):
                 prof_pts.append((i, h - int(v)))
             cv2.polylines(display_img, [np.array(prof_pts, np.int32)], False, (0, 255, 255), 1)
 
+            # Draw edge overlays (Per-row or static)
             if map_pos is not None:
                 def draw_rough_edge(edge_map_col, color):
                     points = []
@@ -358,11 +398,11 @@ class MainWindow(QMainWindow):
             self.image_canvas.draw_result_lines(None, None) 
             
         except Exception as e:
-            print(f"Error: {e}")
-            self.control_panel.log(f"Error: {str(e)}")
-            QMessageBox.critical(self, "Error", str(e))
+            self.control_panel.log(f"Error during measurement: {str(e)}")
+            QMessageBox.critical(self, "Processing Error", str(e))
 
     def export_results(self):
+        """Saves current measurement data to a CSV file."""
         if not self.current_data_packet:
             QMessageBox.warning(self, "Warning", "No results to export.")
             return
@@ -371,7 +411,7 @@ class MainWindow(QMainWindow):
         if path:
             success, msg = Exporter.save_results(path, self.current_data_packet)
             if success:
-                self.control_panel.log(f"Saved: {path}")
-                QMessageBox.information(self, "Success", "Exported.")
+                self.control_panel.log(f"Report saved: {path}")
+                QMessageBox.information(self, "Success", "Data exported successfully.")
             else:
                 QMessageBox.critical(self, "Export Failed", msg)

@@ -3,6 +3,10 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
 from PyQt5.QtCore import Qt, pyqtSignal
 
 class ControlPanel(QWidget):
+    """
+    Sidebar control panel containing measurement parameters, mode selection, 
+    and system logs.
+    """
     param_changed = pyqtSignal()
     export_clicked = pyqtSignal()
     assist_clicked = pyqtSignal()
@@ -13,8 +17,8 @@ class ControlPanel(QWidget):
         super().__init__()
         layout = QVBoxLayout()
         
-        # --- Group 0: Project Controls ---
-        grp_tools = QGroupBox("Project Controls")
+        # --- Group: Session Management ---
+        grp_tools = QGroupBox("Session Management")
         grp_tools.setStyleSheet("QGroupBox { font-weight: bold; color: white; }")
         tools_layout = QHBoxLayout()
         
@@ -37,13 +41,13 @@ class ControlPanel(QWidget):
         grp_tools.setLayout(tools_layout)
         layout.addWidget(grp_tools)
         
-        # --- Group 1: Mode Selection ---
-        grp_mode = QGroupBox("Measurement Mode")
+        # --- Group: Analysis Mode ---
+        grp_mode = QGroupBox("Analysis Mode")
         grp_mode.setStyleSheet("QGroupBox { font-weight: bold; color: white; }")
         mode_layout = QVBoxLayout()
         
-        self.rb_cd = QRadioButton("CD Only (Fast)")
-        self.rb_ler = QRadioButton("LER Analysis (Detailed)")
+        self.rb_cd = QRadioButton("CD Only (Static)")
+        self.rb_ler = QRadioButton("LER/LWR Analysis (Dynamic)")
         self.rb_cd.setChecked(True)
         self.rb_cd.setStyleSheet("color: white;")
         self.rb_ler.setStyleSheet("color: white;")
@@ -58,12 +62,12 @@ class ControlPanel(QWidget):
         grp_mode.setLayout(mode_layout)
         layout.addWidget(grp_mode)
 
-        # --- Group 2: Detection ---
-        grp_detect = QGroupBox("Edge Detection")
+        # --- Group: Edge Detection Configuration ---
+        grp_detect = QGroupBox("Edge Detection Settings")
         grp_detect.setStyleSheet("QGroupBox { font-weight: bold; color: white; }")
         form1 = QFormLayout()
         
-        self.btn_assist = QPushButton("👆 Manual Assist")
+        self.btn_assist = QPushButton("👆 Manual Seed Assist")
         self.btn_assist.setCheckable(True)
         self.btn_assist.setStyleSheet("""
             QPushButton { background-color: #444; color: white; border: 1px solid gray; padding: 5px; }
@@ -87,12 +91,12 @@ class ControlPanel(QWidget):
         grp_detect.setLayout(form1)
         layout.addWidget(grp_detect)
         
-        # --- Group 3: LER ---
-        grp_ler = QGroupBox("LER Analysis")
+        # --- Group: Metrology Calibration ---
+        grp_ler = QGroupBox("Calibration")
         grp_ler.setStyleSheet("QGroupBox { font-weight: bold; color: white; }")
         form2 = QFormLayout()
         
-        # --- [MODIFIED] Use QDoubleSpinBox for precise pixel size ---
+        # High-precision pixel size input
         self.spin_pixel = QDoubleSpinBox()
         self.spin_pixel.setRange(0.0001, 10000.0) 
         self.spin_pixel.setDecimals(4) 
@@ -103,8 +107,8 @@ class ControlPanel(QWidget):
         grp_ler.setLayout(form2)
         layout.addWidget(grp_ler)
         
-        # --- Export ---
-        self.btn_export = QPushButton("💾 Export Result (.csv)")
+        # --- Data Export Action ---
+        self.btn_export = QPushButton("💾 Export Results (.csv)")
         self.btn_export.setStyleSheet("""
             QPushButton {
                 background-color: #007ACC; color: white; font-weight: bold; padding: 8px; border-radius: 4px;
@@ -116,7 +120,7 @@ class ControlPanel(QWidget):
 
         layout.addStretch() 
         
-        # --- Log ---
+        # --- Group: System Diagnostics & Log ---
         grp_log = QGroupBox("System Log")
         grp_log.setStyleSheet("QGroupBox { font-weight: bold; color: #00ff00; }")
         log_layout = QVBoxLayout()
@@ -130,9 +134,11 @@ class ControlPanel(QWidget):
         self.setLayout(layout)
 
     def emit_change(self):
+        """Signal emission wrapper for parameter updates."""
         self.param_changed.emit()
 
     def log(self, message):
+        """Appends a timestamped or prefixed message to the system log area."""
         self.log_area.append(f">> {message}")
         sb = self.log_area.verticalScrollBar()
         sb.setValue(sb.maximum())
